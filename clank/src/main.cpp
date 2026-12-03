@@ -210,13 +210,28 @@ const char* deviceShortName(int type) {
 const int NUM_3WIRE = 8;
 const char* threeWireNames[NUM_3WIRE] = { "A", "B", "C", "D", "E", "F", "G", "H" };
 // V5 3-wire device types are not discoverable at runtime; configure these labels
-// to match wiring. A-D are configured below as digital outputs, E-H are unset.
+// to match wiring. Only A is configured as a digital output.
 const char* threeWireDevices[NUM_3WIRE] = {
-    "Digital out", "Digital out", "Digital out", "Digital out",
+    "Claw", "Not set", "Not set", "Not set",
     "Not set", "Not set", "Not set", "Not set"
 };
 digital_out* threeWireOutputs[NUM_3WIRE] = { nullptr };
 bool threeWireOutputHigh[NUM_3WIRE] = { false };
+bool threeWireOutputConfigured[NUM_3WIRE] = { true, false, false, false, false, false, false, false };
+
+digital_out* createThreeWireOutput(int index) {
+    switch (index) {
+        case 0: return new digital_out(Brain.ThreeWirePort.A);
+        case 1: return new digital_out(Brain.ThreeWirePort.B);
+        case 2: return new digital_out(Brain.ThreeWirePort.C);
+        case 3: return new digital_out(Brain.ThreeWirePort.D);
+        case 4: return new digital_out(Brain.ThreeWirePort.E);
+        case 5: return new digital_out(Brain.ThreeWirePort.F);
+        case 6: return new digital_out(Brain.ThreeWirePort.G);
+        case 7: return new digital_out(Brain.ThreeWirePort.H);
+        default: return nullptr;
+    }
+}
 
 /*----------------------------------------------------------------------------*/
 /*  Screen layout (480 x 240)                                                 */
@@ -278,7 +293,6 @@ ScreenPage currentPage = HOME_PAGE;
 int diagnosticMotor = -1;
 int diagnosticPort = -1;
 int selectedMotor = -1;        // motor picked up while SWITCH is on
-int selectedTw = -1;           // highlighted 3-wire row
 int diagnosticTw = -1;
 int threeWireScroll = 0;
 bool switchPortsMode = false;
@@ -365,11 +379,11 @@ void drawThreeWireList() {
         if (i >= NUM_3WIRE) break;
 
         int y = TW_TOP + row * TW_ROW_H;
-        bool selected = (selectedTw == i);
-
-        Brain.Screen.setPenWidth(selected ? 2 : 1);
-        Brain.Screen.setPenColor(selected ? color::yellow : color(80, 80, 80));
-        Brain.Screen.setFillColor(selected ? color(70, 70, 20) : color(35, 35, 35));
+        bool configured = threeWireOutputConfigured[i];
+        color rowColor = configured ? color::green : color(110, 110, 110);
+        Brain.Screen.setPenWidth(1);
+        Brain.Screen.setPenColor(rowColor);
+        Brain.Screen.setFillColor(configured ? color(0, 65, 0) : color(35, 35, 35));
         Brain.Screen.drawRectangle(2, y, 100, TW_ROW_H - 2);
 
         Brain.Screen.setPenColor(color::white);
@@ -377,7 +391,7 @@ void drawThreeWireList() {
         Brain.Screen.printAt(8, y + 26, true, "%s", threeWireNames[i]);
 
         Brain.Screen.setFont(mono15);
-        Brain.Screen.setPenColor(strcmp(threeWireDevices[i], "Not set") == 0 ? color(130, 130, 130) : color::white);
+        Brain.Screen.setPenColor(color::white);
         printFit(26, y + 23, threeWireDevices[i], TW_NAME_CHARS);
     }
     Brain.Screen.setPenWidth(1);
@@ -699,13 +713,7 @@ void drawPortDiagnosticPage(int port) {
 bool threeWireControllerPressed(int index) {
     switch (index) {
         case 0: return Controller1.ButtonA.pressing();
-        case 1: return Controller1.ButtonB.pressing();
-        case 2: return Controller1.ButtonX.pressing();
-        case 3: return Controller1.ButtonY.pressing();
-        case 4: return Controller1.ButtonUp.pressing();
-        case 5: return Controller1.ButtonDown.pressing();
-        case 6: return Controller1.ButtonLeft.pressing();
-        default: return Controller1.ButtonRight.pressing();
+        default: return false;
     }
 }
 
@@ -717,10 +725,11 @@ void drawThreeWireDiagnosticPage(int index) {
     Brain.Screen.setPenColor(color::white);
     Brain.Screen.setFont(mono15);
     Brain.Screen.printAt(10, 48, true, "Device: %s", threeWireDevices[index]);
-    if (index < 4) {
-        const char* mappedName[4] = { "A", "B", "X", "Y" };
+    if (threeWireOutputConfigured[index]) {
         Brain.Screen.setPenColor(color(170, 170, 170));
-        Brain.Screen.printAt(10, 72, true, "Controller button: %s", mappedName[index]);
+        Brain.Screen.printAt(10, 72, true, index == 0
+            ? "Controller button: A"
+            : "No controller keybind");
         bool high = threeWireOutputHigh[index];
         drawButton(10, 92, 90, 34, "HIGH", high ? color(0, 150, 0) : color(45, 45, 45), 9, 15);
         drawButton(108, 92, 90, 34, "LOW", high ? color(45, 45, 45) : color(150, 0, 0), 9, 15);
@@ -729,24 +738,45 @@ void drawThreeWireDiagnosticPage(int index) {
         Brain.Screen.printAt(10, 84, true, "No digital output configured");
     }
 
-    // Small controller infographic. The mapped button is highlighted and lights while pressed.
+    // Match the controller layout used on motor and port diagnostic screens.
+    Brain.Screen.setFillColor(color::black);
+    Brain.Screen.setFont(mono15);
+    Brain.Screen.setPenColor(color::cyan);
+    Brain.Screen.printAt(CTRL_X, 16, true, "CONTROL");
+    drawControlButton(286, 25, 34, 18, "L1", false, inputL1 || touchL1);
+    drawControlButton(323, 25, 34, 18, "L2", false, inputL2 || touchL2);
+    drawControlButton(397, 25, 34, 18, "R1", false, inputR1 || touchR1);
+    drawControlButton(434, 25, 34, 18, "R2", false, inputR2 || touchR2);
+    Brain.Screen.setPenWidth(1);
     Brain.Screen.setPenColor(color(105, 120, 132));
     Brain.Screen.setFillColor(color(27, 35, 43));
-    Brain.Screen.drawRectangle(250, 46, 220, 112);
-    Brain.Screen.setPenColor(color(70, 85, 95));
-    Brain.Screen.drawLine(360, 52, 360, 152);
-    const char* labels[8] = { "A", "B", "X", "Y", "UP", "DN", "LT", "RT" };
-    const int bx[8] = { 386, 421, 351, 386, 286, 286, 268, 304 };
-    const int by[8] = { 86, 103, 103, 120, 60, 112, 86, 86 };
-    for (int i = 0; i < 8; ++i) {
-        bool mapped = index < 4 && i == index;
-        bool pressed = mapped && threeWireControllerPressed(index);
-        drawControlButton(bx[i], by[i], 29, 20, labels[i], mapped,
-                          pressed);
-    }
+    Brain.Screen.drawRectangle(277, 49, 198, 88);
+    Brain.Screen.setPenColor(color(52, 65, 75));
+    Brain.Screen.drawLine(336, 56, 336, 130);
+    Brain.Screen.drawLine(420, 56, 420, 130);
+    drawStick(354, 86, false, 0, 0, false);
+    drawStick(402, 86, false, 0, 0, false);
+    bool aMapped = threeWireOutputConfigured[index] && index == 0;
+    drawControlButton(297, 59, 17, 17, "^", false, touchUp);
+    drawControlButton(297, 96, 17, 17, "v", false, touchDown);
+    drawControlButton(279, 78, 17, 17, "<", false, touchLeft);
+    drawControlButton(315, 78, 17, 17, ">", false, touchRight);
+    drawControlButton(440, 58, 17, 17, "Y", false, touchY);
+    drawControlButton(458, 78, 16, 17, "B", false, touchB);
+    drawControlButton(440, 98, 17, 17, "A", aMapped,
+                      touchA || (aMapped && threeWireControllerPressed(index)));
+    drawControlButton(422, 78, 16, 17, "X", false, touchX);
+    Brain.Screen.setFont(mono12);
+    Brain.Screen.setPenColor(color(145, 158, 168));
+    Brain.Screen.printAt(291, 132, true, "DPAD");
+    Brain.Screen.printAt(341, 132, true, "MOVE");
+    Brain.Screen.printAt(389, 132, true, "TURN");
+    Brain.Screen.printAt(433, 132, true, "ABXY");
     Brain.Screen.setPenColor(color(170, 170, 170));
     Brain.Screen.setFont(mono12);
-    Brain.Screen.printAt(250, 178, true, "Mapped button drives output HIGH");
+    Brain.Screen.printAt(250, 178, true, aMapped
+        ? "Button A toggles Claw"
+        : "No controller keybind");
     drawBackButton();
 }
 
@@ -823,7 +853,6 @@ void handleThreeWireTouch(int x, int y) {
 
     int index = threeWireScroll + (y - TW_TOP) / TW_ROW_H;
     if (index >= 0 && index < NUM_3WIRE) {
-        selectedTw = index;
         diagnosticTw = index;
         currentPage = THREEWIRE_DIAGNOSTIC_PAGE;
     }
@@ -877,9 +906,9 @@ void beginTouchControl(int x, int y) {
         if (inRect(x, y, BACK_X, BACK_Y, BACK_W, BACK_H)) {
             currentPage = HOME_PAGE;
             diagnosticTw = -1;
-        } else if (diagnosticTw >= 0 && diagnosticTw < 4 && inRect(x, y, 10, 92, 90, 34)) {
+        } else if (threeWireOutputConfigured[diagnosticTw] && inRect(x, y, 10, 92, 90, 34)) {
             threeWireOutputHigh[diagnosticTw] = true;
-        } else if (diagnosticTw >= 0 && diagnosticTw < 4 && inRect(x, y, 108, 92, 90, 34)) {
+        } else if (threeWireOutputConfigured[diagnosticTw] && inRect(x, y, 108, 92, 90, 34)) {
             threeWireOutputHigh[diagnosticTw] = false;
         }
         return;
@@ -988,10 +1017,7 @@ int screenTask() {
 
 int main() {
     for (int i = 0; i < NUM_MOTORS; i++) rebuildMotor(i);
-    threeWireOutputs[0] = new digital_out(Brain.ThreeWirePort.A);
-    threeWireOutputs[1] = new digital_out(Brain.ThreeWirePort.B);
-    threeWireOutputs[2] = new digital_out(Brain.ThreeWirePort.C);
-    threeWireOutputs[3] = new digital_out(Brain.ThreeWirePort.D);
+    threeWireOutputs[0] = createThreeWireOutput(0);
     for (int p = MIN_PORT; p <= MAX_PORT; p++) probes[p] = new device(p - 1);
 
     thread screenThread(screenTask);
@@ -1092,9 +1118,16 @@ int main() {
         }
         motorLock.unlock();
 
-        for (int i = 0; i < 4; ++i) {
-            bool high = threeWireOutputHigh[i] || threeWireControllerPressed(i);
-            threeWireOutputs[i]->set(high);
+        static bool aWasPressed = false;
+        bool aPressed = threeWireControllerPressed(0);
+        if (aPressed && !aWasPressed)
+            threeWireOutputHigh[0] = !threeWireOutputHigh[0];
+        aWasPressed = aPressed;
+        for (int i = 0; i < NUM_3WIRE; ++i) {
+            if (!threeWireOutputConfigured[i]) continue;
+            if (threeWireOutputs[i] == nullptr)
+                threeWireOutputs[i] = createThreeWireOutput(i);
+            threeWireOutputs[i]->set(threeWireOutputHigh[i]);
         }
 
         wait(20, msec);
